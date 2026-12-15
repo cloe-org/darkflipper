@@ -75,6 +75,7 @@ dfp.pvalue(data, theory, cov, n_params=2)
 | `effect_size`            | √(χ²/N<sub>data</sub>)                                                                                                             |
 | `theoretical_prediction` | tr(C)/N<sub>samples</sub>                                                                                                          |
 | `Samples`                | Holds chain arrays (one row per sample) with weights or log-weights, each sample's χ² and which names are derived                  |
+| `equal_tailed_interval`  | Bounds of one parameter that leave (1 − `level`)/2 of the posterior weight in each tail, e.g. the 68% or 95% interval              |
 
 > **Note:** `polygon` relies on GetDist's kernel density estimate. For very degenerate contours (correlation ≳ 0.99), smoothing broadens the contour and the FoM is underestimated, so cross-check with `covariance_matrix`.
 

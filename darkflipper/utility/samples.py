@@ -1,5 +1,6 @@
-"""Hold posterior samples, and return them as arrays."""
+"""Hold posterior samples, and compute their weighted mean, covariance and credible intervals."""
 
+import numbers
 import warnings
 from collections import Counter
 from dataclasses import dataclass
@@ -177,6 +178,82 @@ def as_arrays(
     if chi_squared_statistic is not None:
         chi_squared_statistic = chi_squared_statistic[kept]
     return points[kept], kept_weights, chi_squared_statistic
+
+
+def weighted_mean_cov(points, weights):
+    """
+    Return the weighted mean and covariance of points.
+
+    The covariance is normalised by the summed weights.
+
+    Parameters
+    ----------
+    points : ndarray, shape (n_samples, n_params)
+        Parameter values, one row per sample.
+    weights : array-like, shape (n_samples,)
+        Weight of each sample.
+
+    Returns
+    -------
+    mean : ndarray, shape (n_params,)
+        Weighted mean of each parameter.
+    cov : ndarray, shape (n_params, n_params)
+        Weighted covariance of the parameters.
+    """
+    mean = np.average(points, axis=0, weights=weights)
+    cov = np.cov(points, rowvar=False, aweights=weights, ddof=0)
+    return mean, np.atleast_2d(cov)
+
+
+def equal_tailed_interval(samples, param, level):
+    """
+    Return the equal-tailed credible interval of one parameter.
+
+    Parameters
+    ----------
+    samples : Samples or getdist.MCSamples
+        Posterior samples.
+    param : str
+        Name of the parameter.
+    level : float
+        Posterior weight inside the interval, strictly between 0 and 1
+        (e.g. 0.68 or 0.95).
+
+    Returns
+    -------
+    lower, upper : float
+        Lower and upper bounds of the interval.
+
+    Raises
+    ------
+    ValueError
+        If `level` is not strictly between 0 and 1, `param` is not a name in
+        `samples`, `samples` is invalid, or no row with non-zero weight is left.
+
+    Warns
+    -----
+    UserWarning
+        If rows are dropped, or if the `chi2` of an `MCSamples` has finite negative
+        values and is not used as the chi-squared statistic.
+
+    Examples
+    --------
+    >>> lower, upper = equal_tailed_interval(samples, "S8", 0.68)
+    """
+    if not (isinstance(level, numbers.Real) and 0 < level < 1):
+        raise ValueError(
+            f"`level` must be a number strictly between 0 and 1 (e.g. 0.68); "
+            f"got {level!r}."
+        )
+
+    if not isinstance(param, str):
+        raise ValueError(f"`param` must be one str name (e.g. 'S8'); got {param!r}.")
+
+    points, weights, _ = as_arrays(samples, [param], params_argument_name="param")
+
+    tail = (1 - level) / 2
+    lower, upper = _weighted_quantiles(points[:, 0], weights, [tail, 1 - tail])
+    return lower, upper
 
 
 def _as_samples(samples, samples_argument_name):
@@ -364,3 +441,10 @@ def _drop_non_finite_rows(weights, kept, cause, samples_argument_name):
         )
 
     return kept_weights / kept_weights.sum(), dropped_message
+
+
+def _weighted_quantiles(x, weights, q):
+    """Return quantiles `q` of `x`; `weights` must already sum to one."""
+    order = np.argsort(x)
+    x, weights = x[order], weights[order]
+    return np.interp(q, np.cumsum(weights) - 0.5 * weights, x)

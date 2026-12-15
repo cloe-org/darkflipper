@@ -1,4 +1,4 @@
-"""Tests for `Samples` and `as_arrays` in `utility.samples`."""
+"""Tests for `Samples`, `as_arrays` and the weighted statistics in `utility.samples`."""
 
 import re
 
@@ -7,7 +7,7 @@ import pytest
 from getdist import MCSamples
 
 import darkflipper as dfp
-from darkflipper.utility.samples import as_arrays
+from darkflipper.utility.samples import as_arrays, weighted_mean_cov
 
 NAMES = ["a", "b", "S8"]
 NAME_FIELDS = ["names", "derived_names"]
@@ -327,6 +327,48 @@ def test_as_arrays_mcsamples_error_names_samples_argument(chain):
         )
 
 
+def test_weighted_mean_cov_divides_by_summed_weights():
+    mean, cov = weighted_mean_cov(np.array([[0.0, 0.0], [2.0, -2.0]]), [3.0, 1.0])
+    assert mean == pytest.approx([0.5, -0.5], rel=1e-12)
+    assert cov == pytest.approx(np.array([[0.75, -0.75], [-0.75, 0.75]]), rel=1e-12)
+
+
+def test_equal_tailed_interval_of_reweighted_gaussian():
+    x = np.random.default_rng(2).normal(0.0, 2.0, size=50_000)
+    # Weights turn N(0, 2^2) into N(0, 1).
+    samples = dfp.Samples(x.reshape(-1, 1), ["a"], weights=np.exp(-3 * x**2 / 8))
+    lower, upper = dfp.equal_tailed_interval(samples, "a", 0.95)
+    assert (lower, upper) == pytest.approx((-1.96, 1.96), abs=0.03)
+
+
+@pytest.mark.parametrize("level", [0, 1, -0.1, 1.5, np.nan, "0.95", None])
+def test_equal_tailed_interval_rejects_level(chain, level):
+    with pytest.raises(ValueError, match="level"):
+        dfp.equal_tailed_interval(dfp.Samples(chain["points"], NAMES), "a", level)
+
+
+def test_equal_tailed_interval_mcsamples_matches_samples(chain):
+    samples = dfp.Samples(chain["points"], NAMES, weights=chain["weights"])
+    mcsamples = _as_mcsamples(chain, weights=chain["weights"])
+    assert dfp.equal_tailed_interval(mcsamples, "b", 0.68) == pytest.approx(
+        dfp.equal_tailed_interval(samples, "b", 0.68), rel=1e-12
+    )
+
+
+@pytest.mark.parametrize("param", [5, ["a"]])
+def test_equal_tailed_interval_rejects_param_not_str(chain, param):
+    with pytest.raises(ValueError, match=r"`param` must be one str name"):
+        dfp.equal_tailed_interval(dfp.Samples(chain["points"], NAMES), param, 0.68)
+
+
+def test_equal_tailed_interval_rejects_unknown_param(chain):
+    with pytest.raises(
+        ValueError,
+        match=r"`param` contains names that `samples` does not have: \['zz'\]",
+    ):
+        dfp.equal_tailed_interval(dfp.Samples(chain["points"], NAMES), "zz", 0.68)
+
+
 def _with_nan_row(chain):
     points = chain["points"].copy()
     points[3, 0] = np.nan
@@ -336,6 +378,13 @@ def _with_nan_row(chain):
 def _with_negative_chi2(chain):
     negative = dict(chain, chi_squared_statistic=-chain["chi_squared_statistic"])
     return _as_mcsamples(negative)
+
+
+@pytest.mark.parametrize("make_samples", [_with_nan_row, _with_negative_chi2])
+def test_equal_tailed_interval_warnings_name_callers_line(chain, make_samples):
+    with pytest.warns(UserWarning) as record:
+        dfp.equal_tailed_interval(make_samples(chain), "a", 0.68)
+    assert record[0].filename == __file__
 
 
 @pytest.mark.parametrize(
