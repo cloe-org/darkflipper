@@ -39,6 +39,7 @@ pip install darkflipper
 - `matplotlib` (≥ 3.6) and `contourpy`
 - `getdist`
 - `shapely`
+- `pyyaml`
 
 ---
 
@@ -78,6 +79,20 @@ dfp.pvalue(data, theory, cov, n_params=2)
 | `equal_tailed_interval`  | Bounds of one parameter that leave (1 − `level`)/2 of the posterior weight in each tail, e.g. the 68% or 95% interval              |
 
 > **Note:** `polygon` relies on GetDist's kernel density estimate. For very degenerate contours (correlation ≳ 0.99), smoothing broadens the contour and the FoM is underestimated, so cross-check with `covariance_matrix`.
+
+Chains already held as arrays go into `Samples`. A cloerun run loads in one call, taking χ² = −2 ln L, which holds only for a Gaussian likelihood with neither analytic marginalisation nor the Hartlap factor; for other samplers or likelihoods, build `Samples` by hand:
+
+```python
+from darkflipper.utility.cloerun_interface import samples_from_cloerun
+
+# A cloerun run
+samples = samples_from_cloerun("outputs/WL_full/WL_full.npz")
+
+# Any other sampler: points has one row per sample and one column per name
+samples = dfp.Samples(points, names, weights=weights, chi_squared_statistic=chi2, derived_names=["S8"])
+
+dfp.equal_tailed_interval(samples, "S8", 0.68)
+```
 
 A worked example notebook lives in the [cloe-org playground](https://github.com/cloe-org/playground/blob/main/tutorials/statistics/darkflipper.ipynb).
 
