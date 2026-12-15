@@ -1,9 +1,11 @@
-"""Hold posterior samples."""
+"""Hold posterior samples, and return them as arrays."""
 
+import warnings
 from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
+from getdist import MCSamples
 
 from .checks import _check_finite
 
@@ -100,6 +102,124 @@ class Samples:
                 )
 
 
+def as_arrays(
+    samples, params, params_argument_name="params", samples_argument_name="samples"
+):
+    """
+    Return the points, normalised weights and chi-squared statistics of samples.
+
+    Rows with a non-finite value in `params` or in the chi-squared statistic are
+    dropped with a warning.
+
+    Parameters
+    ----------
+    samples : Samples or getdist.MCSamples
+        Posterior samples. For an `MCSamples`, the chi-squared statistic is read
+        from a parameter named `chi2`.
+    params : list or tuple of str, or None
+        Names of the parameters to return, in the order of the columns. `None`
+        reads no parameter column, so only rows with a non-finite chi-squared
+        statistic are dropped.
+    params_argument_name : str, optional
+        Name of the caller's argument that gave `params`, for error messages.
+    samples_argument_name : str, optional
+        Name of the caller's argument that gave `samples`, for error messages.
+
+    Returns
+    -------
+    points : ndarray, shape (n_kept, n_params)
+        Values of `params` in the rows kept; `n_params` is 0 if `params` is
+        `None`.
+    weights : ndarray, shape (n_kept,)
+        Weights of the rows kept, normalised to sum to one.
+    chi_squared_statistic : ndarray, shape (n_kept,), or None
+        Chi-squared statistic of the rows kept, or `None` if there is none.
+
+    Raises
+    ------
+    ValueError
+        If `samples` or `params` is invalid, or no row with non-zero weight is
+        left.
+
+    Warns
+    -----
+    UserWarning
+        If rows are dropped, or if the `chi2` of an `MCSamples` has finite negative
+        values and is not used as the chi-squared statistic.
+    """
+    samples, n_negative_chi2 = _as_samples(samples, samples_argument_name)
+
+    points = _columns(samples, params, params_argument_name, samples_argument_name)
+    chi_squared_statistic = samples.chi_squared_statistic
+    if chi_squared_statistic is not None:
+        chi_squared_statistic = np.asarray(chi_squared_statistic, dtype=float)
+    weights = _unnormalised_weights(samples)
+    kept = _finite_rows(points, chi_squared_statistic)
+
+    # stacklevel=3: metrics call this internal function, so name the user's line.
+    if n_negative_chi2:
+        warnings.warn(
+            f"The `chi2` parameter of `{samples_argument_name}` has "
+            f"{n_negative_chi2} negative values, so it is not used as the "
+            "chi-squared statistic, which cannot be negative.",
+            stacklevel=3,
+        )
+
+    cause = "a non-finite chi-squared statistic"
+    if params is not None:
+        cause = f"a non-finite value in {list(params)} or {cause}"
+    kept_weights, dropped_message = _drop_non_finite_rows(
+        weights, kept, cause, samples_argument_name
+    )
+    if dropped_message:
+        warnings.warn(dropped_message, stacklevel=3)
+
+    if chi_squared_statistic is not None:
+        chi_squared_statistic = chi_squared_statistic[kept]
+    return points[kept], kept_weights, chi_squared_statistic
+
+
+def _as_samples(samples, samples_argument_name):
+    """
+    Return `samples` as a `Samples`, and the number of finite negative `chi2`
+    entries if `samples` is an `MCSamples` (0 otherwise).
+    """
+    if isinstance(samples, MCSamples):
+        try:
+            return _samples_from_mcsamples(samples)
+        except ValueError as error:
+            raise ValueError(
+                f"`{samples_argument_name}` cannot be read as `Samples`: {error}"
+            ) from error
+
+    if not isinstance(samples, Samples):
+        raise ValueError(
+            f"`{samples_argument_name}` must be a `Samples` or `getdist.MCSamples`; "
+            f"got {type(samples).__name__}."
+        )
+    return samples, 0
+
+
+def _columns(samples, params, params_argument_name, samples_argument_name):
+    """
+    Return the columns of `points` named in `params` as floats. If `params` is
+    `None`, return an array with no columns. Raise `ValueError` if `params` is
+    invalid.
+    """
+    if params is None:
+        return np.empty((np.shape(samples.points)[0], 0))
+
+    names = list(samples.names)
+    _check_names(params, params_argument_name, names, samples_argument_name)
+
+    if len(params) == 0:
+        raise ValueError(f"`{params_argument_name}` must not be empty; got {params!r}.")
+
+    return np.asarray(samples.points, dtype=float)[
+        :, [names.index(name) for name in params]
+    ]
+
+
 def _check_names(values, argument, allowed=None, allowed_owner=None):
     """
     Raise `ValueError` unless `values` is a list or tuple of unique `str` in `allowed`.
@@ -157,3 +277,90 @@ def _check_log_weights(log_weights):
 
     if np.all(log_weights == -np.inf):
         raise ValueError("`log_weights` are all -inf; the total weight must be > 0.")
+
+
+def _samples_from_mcsamples(mcsamples):
+    """
+    Convert an `MCSamples` to a `Samples`, and count its finite negative `chi2`
+    entries.
+    """
+    names = mcsamples.paramNames.list()
+    derived_names = [
+        param.name for param in mcsamples.paramNames.names if param.isDerived
+    ]
+
+    chi_squared_statistic, n_negative_chi2 = None, 0
+    if "chi2" in names:
+        if "chi2" not in derived_names:
+            derived_names.append("chi2")
+        chi_squared_statistic, n_negative_chi2 = _mcsamples_chi2(
+            mcsamples.samples[:, names.index("chi2")]
+        )
+
+    samples = Samples(
+        mcsamples.samples,
+        names,
+        weights=mcsamples.weights,
+        chi_squared_statistic=chi_squared_statistic,
+        derived_names=derived_names,
+    )
+    return samples, n_negative_chi2
+
+
+def _mcsamples_chi2(chi2_column):
+    """
+    Return the `chi2` column and its number of finite negative entries. If there are
+    any, return `None` for the column.
+    """
+    n_negative = _count_negative(chi2_column)
+    if n_negative:
+        return None, n_negative
+    return chi2_column, 0
+
+
+def _unnormalised_weights(samples):
+    """Return the weights of a `Samples`, not normalised: ones if none are given."""
+    if samples.log_weights is not None:
+        log_weights = np.asarray(samples.log_weights, dtype=float)
+        return np.exp(log_weights - log_weights.max())
+
+    if samples.weights is not None:
+        return np.asarray(samples.weights, dtype=float)
+
+    return np.ones(len(samples.points))
+
+
+def _finite_rows(points, chi_squared_statistic):
+    """
+    Return a mask of rows with finite `points` and, if given, `chi_squared_statistic`.
+    """
+    kept = np.isfinite(points).all(axis=1)
+    if chi_squared_statistic is not None:
+        kept &= np.isfinite(chi_squared_statistic)
+    return kept
+
+
+def _drop_non_finite_rows(weights, kept, cause, samples_argument_name):
+    """
+    Return the kept rows' `weights`, normalised, and a message on any dropped rows.
+    Raise `ValueError` if no kept row has non-zero weight.
+    """
+    kept_weights = weights[kept]
+    if not np.any(kept_weights > 0):
+        raise ValueError(
+            f"Every row of `{samples_argument_name}` with non-zero weight has "
+            f"{cause}; no rows left after dropping them."
+        )
+
+    n_rows = len(weights)
+    n_dropped = n_rows - np.count_nonzero(kept)
+    dropped_message = None
+    if n_dropped:
+        dropped_message = (
+            f"Dropped {n_dropped} of {n_rows} rows "
+            f"({100 * n_dropped / n_rows:.3g}%) of `{samples_argument_name}`, "
+            f"carrying {100 * weights[~kept].sum() / weights.sum():.3g}% of the "
+            f"posterior weight, with {cause}."
+        )
+
+    return kept_weights / kept_weights.sum(), dropped_message
