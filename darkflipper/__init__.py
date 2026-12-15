@@ -8,6 +8,7 @@ from .pte import (
     pvalue,
     theoretical_prediction,
 )
+from .utility.samples import Samples
 
 __all__ = [
     "polygon",
@@ -18,4 +19,5 @@ __all__ = [
     "mahalanobis_distance",
     "effect_size",
     "theoretical_prediction",
+    "Samples",
 ]
