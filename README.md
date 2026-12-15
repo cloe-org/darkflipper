@@ -98,6 +98,19 @@ A worked example notebook lives in the [cloe-org playground](https://github.com/
 
 ---
 
+## 🗂️ Package layout
+
+- `darkflipper/fom.py` — Figure of Merit from the 2D marginalised contour or the covariance of two parameters
+- `darkflipper/fob.py` — Figure of Bias between two chains, from their parameter means or their mean −ln(posterior)
+- `darkflipper/pte.py` — goodness of fit of a theory vector to data (p-value, Mahalanobis distance, effect size), and tr(C)/N<sub>samples</sub> of a covariance
+- `darkflipper/utility/` — shared helpers for the metrics
+  - `samples.py` — holds posterior samples (`Samples`) and computes their weighted mean, covariance and credible intervals
+  - `linalg.py` — checks a covariance matrix, then uses its Cholesky factor for linear solves, Mahalanobis distances and log-determinants
+  - `checks.py` — general checks of function arguments (e.g. that an array has no NaN or inf)
+  - `cloerun_interface.py` — loads a finished cloerun run as `Samples`
+
+---
+
 ## 🤝 Contributing
 
 Want to help shape the dark side? We’d love to have you.
