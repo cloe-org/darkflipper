@@ -30,7 +30,8 @@ dependencies = [
     "getdist",
     "shapely",
     "matplotlib>=3.6",
-    "contourpy"
+    "contourpy",
+    "pyyaml"
 ]
 
 [project.optional-dependencies]

@@ -39,6 +39,7 @@ pip install darkflipper
 - `matplotlib` (≥ 3.6) and `contourpy`
 - `getdist`
 - `shapely`
+- `pyyaml`
 
 ---
 
@@ -74,10 +75,39 @@ dfp.pvalue(data, theory, cov, n_params=2)
 | `mahalanobis_distance`   | √χ² between data and theory                                                                                                        |
 | `effect_size`            | √(χ²/N<sub>data</sub>)                                                                                                             |
 | `theoretical_prediction` | tr(C)/N<sub>samples</sub>                                                                                                          |
+| `Samples`                | Holds chain arrays (one row per sample) with weights or log-weights, each sample's χ² and which names are derived                  |
+| `equal_tailed_interval`  | Bounds of one parameter that leave (1 − `level`)/2 of the posterior weight in each tail, e.g. the 68% or 95% interval              |
 
 > **Note:** `polygon` relies on GetDist's kernel density estimate. For very degenerate contours (correlation ≳ 0.99), smoothing broadens the contour and the FoM is underestimated, so cross-check with `covariance_matrix`.
 
+Chains already held as arrays go into `Samples`. A cloerun run loads in one call, taking χ² = −2 ln L, which holds only for a Gaussian likelihood with neither analytic marginalisation nor the Hartlap factor; for other samplers or likelihoods, build `Samples` by hand:
+
+```python
+from darkflipper.utility.cloerun_interface import samples_from_cloerun
+
+# A cloerun run
+samples = samples_from_cloerun("outputs/WL_full/WL_full.npz")
+
+# Any other sampler: points has one row per sample and one column per name
+samples = dfp.Samples(points, names, weights=weights, chi_squared_statistic=chi2, derived_names=["S8"])
+
+dfp.equal_tailed_interval(samples, "S8", 0.68)
+```
+
 A worked example notebook lives in the [cloe-org playground](https://github.com/cloe-org/playground/blob/main/tutorials/statistics/darkflipper.ipynb).
+
+---
+
+## 🗂️ Package layout
+
+- `darkflipper/fom.py` — Figure of Merit from the 2D marginalised contour or the covariance of two parameters
+- `darkflipper/fob.py` — Figure of Bias between two chains, from their parameter means or their mean −ln(posterior)
+- `darkflipper/pte.py` — goodness of fit of a theory vector to data (p-value, Mahalanobis distance, effect size), and tr(C)/N<sub>samples</sub> of a covariance
+- `darkflipper/utility/` — shared helpers for the metrics
+  - `samples.py` — holds posterior samples (`Samples`) and computes their weighted mean, covariance and credible intervals
+  - `linalg.py` — checks a covariance matrix, then uses its Cholesky factor for linear solves, Mahalanobis distances and log-determinants
+  - `checks.py` — general checks of function arguments (e.g. that an array has no NaN or inf)
+  - `cloerun_interface.py` — loads a finished cloerun run as `Samples`
 
 ---
 
